@@ -148,6 +148,9 @@ class ModelRoutesTests(unittest.TestCase):
 class LadderTests(unittest.TestCase):
     def setUp(self):
         self.previous = dict(web.AI_SETTINGS)
+        online = mock.patch.object(web, "internet_available", return_value=True)
+        online.start()
+        self.addCleanup(online.stop)
 
     def tearDown(self):
         web.AI_SETTINGS.clear()

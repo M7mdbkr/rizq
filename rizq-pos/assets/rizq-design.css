@@ -1,0 +1,72 @@
+/* Shared by the cashier and setup. Keep the compiled POS bundle untouched. */
+:root {
+  --rz-page: #111214;
+  --rz-panel: #1c1d20;
+  --rz-panel-soft: #242529;
+  --rz-text: #f5f5f7;
+  --rz-muted: #a2a3aa;
+  --rz-line: rgba(255,255,255,.09);
+  --rz-accent: #ddc184;
+  --rz-accent-text: #211c12;
+  --rz-shadow: 0 24px 80px rgba(0,0,0,.25);
+  --rz-fg: 245 245 247;
+  color-scheme: dark;
+}
+html.light {
+  --rz-page: #f5f5f7;
+  --rz-panel: #fff;
+  --rz-panel-soft: #f0f0f3;
+  --rz-text: #1d1d1f;
+  --rz-muted: #686870;
+  --rz-line: rgba(0,0,0,.09);
+  --rz-accent: #94702b;
+  --rz-accent-text: #fff;
+  --rz-shadow: 0 24px 80px rgba(40,40,55,.07);
+  --rz-fg: 29 29 31;
+  color-scheme: light;
+}
+html body, html.light body, html .bg-rizq-black, html.light .bg-rizq-black {
+  background-color: var(--rz-page);
+  color: var(--rz-text);
+}
+body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+html .surface, html.light .surface {
+  background: var(--rz-panel);
+  border-color: var(--rz-line);
+  box-shadow: 0 4px 24px rgba(0,0,0,.025);
+}
+html .gold-gradient {
+  background: linear-gradient(135deg,#ecd7a4,#d4b36e);
+  color: #211c12;
+}
+html .text-rizq-gold { color: var(--rz-accent); }
+button, a, input, select, textarea {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+button, a { transition: background-color .18s, color .18s, box-shadow .18s, transform .18s; }
+button:active:not(:disabled), .setup-primary:active { transform: scale(.98); }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 3px solid var(--rz-accent);
+  outline-offset: 4px;
+}
+html input, html select, html textarea { accent-color: var(--rz-accent); }
+html input:focus, html textarea:focus { border-color: var(--rz-accent); }
+html .rounded-2xl { border-radius: 22px; }
+html .rounded-xl { border-radius: 15px; }
+html header { border-color: var(--rz-line); }
+.rizq-origin-mark {
+  background: var(--rz-panel);
+  border-color: var(--rz-line);
+  color: var(--rz-muted);
+}
+.rizq-setup-link { color: var(--rz-muted); font-size: 12px; text-decoration: none; }
+.rizq-setup-link:hover { color: var(--rz-accent); }
+.rizq-setup-footer { display:flex; justify-content:center; gap:14px; align-items:center; padding:8px 16px 18px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+@media print {
+  .rizq-setup-footer { display: none !important; }
+  html body { background: white; color: black; }
+}

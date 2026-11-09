@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111214">
+  <title>أهلًا بك في رزق — الإعداد</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/assets/rizq-local-style.css">
+  <link rel="stylesheet" href="/assets/rizq-design.css">
+  <link rel="stylesheet" href="/web/setup.css">
+  <script defer src="/web/setup.js"></script>
+</head>
+<body class="setup-body">
+  <header class="setup-header">
+    <a class="setup-brand" href="/pos/" aria-label="رزق — الكاشير"><span class="setup-logo">ر</span><span>رزق <small>RIZQ</small></span></a>
+    <div class="setup-local"><span></span> على جهازك. وعلى راحتك.</div>
+    <button id="theme-toggle" class="setup-icon-button" aria-label="تبديل المظهر">◐</button>
+  </header>
+
+  <main class="setup-shell">
+    <aside class="setup-sidebar" aria-label="خطوات الإعداد">
+      <p class="setup-eyebrow" lang="en">A FRESH START</p>
+      <h1>كل شيء جاهز<br>لبداية أجمل.</h1>
+      <p class="setup-intro">مساحة واحدة لإدارة مطعمك.<br>بسيطة في تفاصيلها، قريبة منك.</p>
+      <ol class="setup-steps">
+        <li aria-current="step"><span>١</span><div><strong>أهلًا برزق</strong><small>تعرّف على مساحتك الجديدة</small></div></li>
+        <li><span>٢</span><div><strong>نتأكد من الجاهزية</strong><small>فحص سريع لهذا الجهاز</small></div></li>
+        <li><span>٣</span><div><strong>على ذوقك</strong><small>اختر المظهر وابدأ</small></div></li>
+      </ol>
+      <div class="setup-privacy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><p>بيانات الكاشير تُحفظ في متصفحك.<br>ابدأ محليًا، بدون حساب سحابي.</p></div>
+    </aside>
+
+    <div class="setup-card">
+      <div class="setup-card-top"><span id="step-label">الخطوة ١ من ٣</span><span>إعداد رزق</span></div>
+      <section id="step-0" class="setup-step" aria-labelledby="welcome-title">
+        <div class="setup-hero-icon" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2"><rect x="10" y="8" width="44" height="34" rx="8"/><path d="M24 54h16M32 42v12M20 30l8-8 8 5 9-10"/><circle cx="45" cy="17" r="2" fill="currentColor"/></svg></div>
+        <p class="setup-eyebrow">مطعمك، بترتيب جديد</p>
+        <h2 id="welcome-title" tabindex="-1">أهلًا، هذا رزق.</h2>
+        <p class="setup-description">من أول طلب لآخر حساب.<br>كاشيرك، مخزونك، ومساعدك… في مكان واحد.</p>
+        <div class="setup-features">
+          <div><span aria-hidden="true">↗</span><strong>جاهز للعمل</strong><p>البيع وإدارة الطلبات حتى بدون إنترنت.</p></div>
+          <div><span aria-hidden="true">◎</span><strong>بياناتك قريبة</strong><p>قاعدة محلية على هذا المتصفح والجهاز.</p></div>
+          <div><span aria-hidden="true">✦</span><strong>مساعدة وقت الحاجة</strong><p>إجابات من القواعد، ونموذج محلي اختياري.</p></div>
+        </div>
+        <details class="setup-install">
+          <summary>تثبيت وتشغيل نسخة جديدة</summary>
+          <p>تحتاج Git وPython؛ ننصح بإصدار 3.11 أو أحدث. الكود متوافق مع 3.9 لكنه انتهى دعمه الأمني. نزّل المشروع، ثم شغّل الأوامر التالية. لا تحتاج حزم Python إضافية.</p>
+          <div class="setup-platforms" role="group" aria-label="نظام التشغيل">
+            <button type="button" data-platform="mac" aria-pressed="true">macOS / Linux</button>
+            <button type="button" data-platform="windows" aria-pressed="false">Windows</button>
+          </div>
+          <pre dir="ltr"><code id="install-command">git clone https://github.com/M7mdbkr/rizq.git
+cd rizq/agent/runtime
+python3 -m rizq_agent web --port 8000</code></pre>
+          <button id="copy-command" class="setup-text-button" type="button">نسخ الأوامر</button>
+          <p>افتح <bdi>http://127.0.0.1:8000/setup/</bdi>. على Mac تقدر تضغط «تشغيل رزق.command» مرتين. هذه تهيئة نسخة الويب المحلية؛ إنشاء مثبت مستقل للنظام غير متاح حاليًا.</p>
+        </details>
+      </section>
+
+      <section id="step-1" class="setup-step" aria-labelledby="check-title" hidden>
+        <div class="setup-hero-icon" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2"><path d="M32 6l21 8v17c0 13-21 25-21 25S11 44 11 31V14z"/><path d="M22 30l7 7 14-15"/></svg></div>
+        <p class="setup-eyebrow">قبل أول طلب</p>
+        <h2 id="check-title" tabindex="-1">نطمّن على التفاصيل.</h2>
+        <p class="setup-description">نفحص الاتصال والتخزين المحلي.<br>الفحص ما يغيّر طلباتك أو بياناتك الموجودة.</p>
+        <ul class="setup-checks" aria-label="فحص الجاهزية">
+          <li><div><strong>خادم رزق</strong><small>الكاشير والمساعد في اتصال واحد</small></div><span id="check-server" data-state="waiting">بانتظار الفحص</span></li>
+          <li><div><strong>قاعدة النظام</strong><small>التحقق من جاهزية قاعدة الخادم</small></div><span id="check-database" data-state="waiting">بانتظار الفحص</span></li>
+          <li><div><strong>التخزين المحلي</strong><small>حفظ بياناتك في هذا المتصفح</small></div><span id="check-storage" data-state="waiting">بانتظار الفحص</span></li>
+        </ul>
+        <p id="check-message" class="setup-note" role="status" aria-live="polite"></p>
+        <button id="retry-checks" class="setup-text-button" type="button" hidden>إعادة الفحص</button>
+      </section>
+
+      <section id="step-2" class="setup-step" aria-labelledby="finish-title" hidden>
+        <div class="setup-hero-icon setup-ready" aria-hidden="true">✓</div>
+        <p class="setup-eyebrow">اللمسة الأخيرة</p>
+        <h2 id="finish-title" tabindex="-1">رزق، على ذوقك.</h2>
+        <p class="setup-description">اختر المظهر اللي يناسب يومك.<br>تقدر تغيّره في أي وقت من الكاشير.</p>
+        <div class="setup-themes" role="group" aria-label="مظهر رزق">
+          <button data-theme="light" aria-pressed="false"><span class="theme-preview theme-preview-light"><i></i><i></i><i></i></span><strong>نهاري</strong><small>هادئ وواضح</small></button>
+          <button data-theme="dark" aria-pressed="false"><span class="theme-preview theme-preview-dark"><i></i><i></i><i></i></span><strong>ليلي</strong><small>مريح للمساء</small></button>
+        </div>
+        <p class="setup-note">المساعد يعمل بالقواعد المتاحة بدون تنزيل نموذج. لإضافة نموذج محلي اختياري، سجّل كمدير ثم افتح الإعدادات ← إعدادات المساعد الذكي.</p>
+        <div class="setup-warning"><strong>قبل استخدام بيانات حقيقية</strong><p>غيّر أرقام الدخول التجريبية من الإعدادات، واحتفظ بنسخة احتياطية. بيانات كل متصفح مستقلة، ولا تستخدم التصفح الخاص لحفظ مبيعاتك.</p></div>
+      </section>
+
+      <footer class="setup-actions">
+        <button id="back" class="setup-secondary" type="button" hidden>رجوع</button>
+        <span id="action-hint">بضع خطوات، وتبدأ.</span>
+        <button id="next" class="setup-primary" type="button">نبدأ الإعداد <span aria-hidden="true">←</span></button>
+      </footer>
+      <p id="setup-status" class="setup-status" role="status" aria-live="polite"></p>
+      <noscript><p class="setup-warning">فعّل JavaScript لإكمال الإعداد. <a href="/pos/">فتح الكاشير</a></p></noscript>
+    </div>
+  </main>
+  <footer class="setup-bottom"><span>صُنع في السعودية</span><span>رِزق يكبر معك.</span><a href="/pos/">عندي إعداد سابق، افتح الكاشير ←</a></footer>
+</body>
+</html>

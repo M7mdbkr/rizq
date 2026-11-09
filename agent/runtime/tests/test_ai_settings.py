@@ -13,6 +13,11 @@ from rizq_agent import copilot, permissions, web
 class AISettingsTests(unittest.TestCase):
     def setUp(self):
         self.previous = dict(web.AI_SETTINGS)
+        # Provider tests use fake HTTP responses, not the host's internet status.
+        # The offline guard has its own regression below.
+        online = mock.patch.object(web, "internet_available", return_value=True)
+        online.start()
+        self.addCleanup(online.stop)
 
     def tearDown(self):
         web.AI_SETTINGS.clear()
@@ -79,7 +84,7 @@ class AISettingsTests(unittest.TestCase):
 
     def test_check_explains_each_provider_failure(self):
         cases = [(self.http_error(404, "model: nope"), "غير متاح"),
-                 (self.http_error(400, "Your credit balance is too low"), "Your credit balance is too low"),
+                 (self.http_error(400, "Your credit balance is too low"), "رصيد"),
                  (self.http_error(429, "You exceeded your current quota"), "الرصيد"),
                  (urllib.error.URLError("offline"), "الإنترنت")]
         for error, expected in cases:
@@ -88,6 +93,11 @@ class AISettingsTests(unittest.TestCase):
                 with self.assertRaises(ValueError) as caught:
                     web.check_ai_key("openai", "nope", "sk-test")
             self.assertIn(expected, str(caught.exception))
+
+    def test_provider_errors_cannot_echo_credentials(self):
+        for code in (400, 401, 403, 404, 429, 500):
+            message = web.provider_error_message(self.http_error(code, "credential: secret-for-test"), "test-model")
+            self.assertNotIn("secret-for-test", message)
 
     def test_check_sends_the_same_request_shape_as_the_chat(self):
         sent = []
@@ -214,6 +224,21 @@ class AISettingsTests(unittest.TestCase):
             handler.do_POST()
         self.assertTrue(request.called)
         self.assertEqual(handler.send_json.call_args.args[0]["model"], "qwen3:8b")
+
+    def test_offline_never_calls_the_configured_paid_provider(self):
+        web.configure_ai("openai", "test-model", "test-secret")
+        handler = web.Handler.__new__(web.Handler)
+        handler.path = "/api/chat/local"
+        handler.read_json = lambda: {"message": "ساعدني أفهم لوحة التحكم", "sqlite_base64": base64.b64encode(web.DEFAULT_DB.read_bytes()).decode()}
+        handler.guard = lambda _: None
+        handler.actor = lambda *args, **kwargs: {"user_id": "owner", "role": "owner", "name": "Owner"}
+        handler.send_json = mock.Mock()
+        with mock.patch.object(web, "internet_available", return_value=False), \
+             mock.patch.object(copilot.urllib.request, "urlopen") as request, \
+             mock.patch.object(web.memory, "append_exchange"):
+            handler.do_POST()
+        request.assert_not_called()
+        self.assertTrue(handler.send_json.call_args.args[0]["offline"])
 
 
 if __name__ == "__main__":

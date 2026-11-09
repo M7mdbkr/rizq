@@ -32,7 +32,8 @@ LOCAL_SESSIONS_LOCK = threading.Lock()
 MAX_BODY = 30 * 1024 * 1024
 CODE_LOCK = threading.Lock()
 CODE_FAILURES: dict[str, list[float]] = {}
-# The key is deliberately held only in the running server, never returned or written to disk.
+# Keys are never returned by the API. Owner settings also persist them in a 0600
+# local file; this is not encrypted storage (see SECURITY.md).
 AI_SETTINGS = {"provider": "auto", "model": "", "key": "", "version": 0}
 AI_SETTINGS_LOCK = threading.Lock()
 # Saved on this device only (0600, outside git) so a restart keeps the owner's choice.
@@ -45,12 +46,16 @@ def save_ai_settings() -> None:
     with AI_SETTINGS_LOCK:
         data = {k: AI_SETTINGS[k] for k in ("provider", "model", "key")}
     AI_SETTINGS_FILE.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    tmp = AI_SETTINGS_FILE.with_name(AI_SETTINGS_FILE.name + ".tmp")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        json.dump(data, fh)
-    os.replace(tmp, AI_SETTINGS_FILE)
-    os.chmod(AI_SETTINGS_FILE, 0o600)
+    # A predictable .tmp path could be a symlink to an unrelated file. mkstemp
+    # creates a private, exclusive file, then atomically replaces the destination.
+    fd, temporary = tempfile.mkstemp(prefix=".ai-settings-", dir=AI_SETTINGS_FILE.parent)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            json.dump(data, fh)
+        os.replace(temporary, AI_SETTINGS_FILE)
+        os.chmod(AI_SETTINGS_FILE, 0o600)
+    finally:
+        pathlib.Path(temporary).unlink(missing_ok=True)
 
 
 def load_ai_settings() -> bool:
@@ -107,8 +112,11 @@ def provider_error_message(error: Exception, model: str) -> str:
     if error.code == 404:
         return f"النموذج \"{model}\" غير متاح لهذا المفتاح. اترك اسم النموذج فارغًا أو صحّحه."
     if error.code == 429:
-        return f"المزود رفض الطلب: تجاوزت حد الاستخدام أو انتهى الرصيد. {detail}".strip()
-    return f"المزود رفض الطلب ({error.code}). {detail}".strip()
+        return "المزود رفض الطلب: تجاوزت حد الاستخدام أو انتهى الرصيد."
+    if any(word in detail.lower() for word in ("credit", "balance", "billing")):
+        return "رصيد حساب المزود غير كافٍ. راجع الفوترة عند المزود."
+    # Provider error text is untrusted and can echo credentials.
+    return f"المزود رفض الطلب ({error.code}). تأكد من النموذج وإعدادات الحساب."
 
 
 def check_ai_key(provider: str, model: str, key: str) -> None:
@@ -229,8 +237,43 @@ def validate_database(path: pathlib.Path) -> None:
 class Handler(BaseHTTPRequestHandler):
     server_version = "RizqLocal/1.0"
 
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        # Reject DNS rebinding and browser requests from another origin before
+        # dispatch, including login. A private destination IP alone is not proof.
+        hosts = self.headers.get_all("Host", [])
+        try:
+            parsed = urlparse("http://" + hosts[0]) if len(hosts) == 1 else None
+            valid = (parsed is not None and parsed.username is None and parsed.password is None
+                     and parsed.path == "" and not parsed.query and not parsed.fragment
+                     and _is_local_address(parsed.hostname or "")
+                     and (parsed.port or 80) == self.server.server_port)
+        except ValueError:
+            valid = False
+        if not valid:
+            self.send_json({"error": "Untrusted Host header", "code": "forbidden"}, 403)
+            return False
+        origin = self.headers.get("Origin")
+        if ((origin and origin != "http://" + hosts[0])
+                or (urlparse(self.path).path.startswith("/api/")
+                    and self.headers.get("Sec-Fetch-Site") == "cross-site")):
+            self.send_json({"error": "Cross-origin request refused", "code": "forbidden"}, 403)
+            return False
+        return True
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+        super().end_headers()
+
     def log_message(self, fmt, *args):
-        print("[rizq-web] " + fmt % args)
+        # Tokens may be in download query strings. Do not persist them in logs.
+        safe_args = tuple(str(arg).split("?", 1)[0] + "?[redacted]" if "?" in str(arg)
+                          else arg for arg in args)
+        print("[rizq-web] " + fmt % safe_args)
 
     def send_json(self, obj: dict, status: int = 200):
         raw = json.dumps(obj, ensure_ascii=False).encode()
@@ -243,9 +286,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_json(self) -> dict:
         size = int(self.headers.get("Content-Length", "0"))
-        if size > MAX_BODY:
+        if size < 0 or size > MAX_BODY:
             raise ValueError("حجم الطلب أكبر من الحد المسموح")
-        return json.loads(self.rfile.read(size) or b"{}")
+        result = json.loads(self.rfile.read(size) or b"{}")
+        if not isinstance(result, dict):
+            raise ValueError("الطلب يجب أن يكون كائن JSON")
+        return result
 
     def request_token(self, body: dict | None = None) -> str:
         """Session token from the Authorization header, the body, or the query string."""
@@ -402,6 +448,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.startswith("/web/"):
             return self.send_static(WEB, path[len("/web/"):])
+        if path in ("/setup", "/setup/"):
+            return self.send_file(WEB / "setup.html")
         if path == "/pos" or path == "/pos/":
             return self.send_file(POS / "index.html")
         if path.startswith("/pos/"):
@@ -426,7 +474,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_static(self, root: pathlib.Path, rel: str):
         target = (root / rel).resolve()
-        if root.resolve() not in target.parents or not target.is_file():
+        allowed = {".html", ".css", ".js", ".wasm", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico", ".ttf", ".woff", ".woff2"}
+        if (root.resolve() not in target.parents or not target.is_file()
+                or target.suffix.lower() not in allowed
+                or any(part.startswith(".") for part in pathlib.PurePosixPath(rel).parts)):
             self.send_json({"error": "not found"}, 404)
             return
         self.send_file(target)

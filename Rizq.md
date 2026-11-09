@@ -736,3 +736,13 @@ Method: simulator scenarios include healthy, single-fault, and double-fault case
 - **Required runtime inputs:** Python package source, test files, SQLite fixtures, request evaluation JSON, and scripts under `agent/runtime/`.
 - **Machine outputs:** CSV, JSON, SQL audit, and SQLite result files under `agent/runtime/results/`; retain these as generated/test artifacts, not project documents.
 - **Documentation rule:** update this file for project status, plans, decisions, explanations, and report interpretation. Do not create parallel Markdown project notes.
+
+## 15. مراجعة Codex — 2026-11-09: الإعداد والتصميم والأمان
+
+- أنجزت: شاشة إعداد عربية داخل نفس خادم رزق على `/setup/`، بثلاث خطوات وفحص حقيقي للخادم وقاعدته وتخزين المتصفح، وتعليمات تشغيل قابلة للنسخ. مظهر نهاري وليلي بطبقة تصميم مشتركة مع الكاشير؛ لم يُعدّل ملف React المجمّع. تُحفظ قاعدة المتصفح الحالية ولا تُنقل أو تُصفّر.
+- أنجزت: تحقّق Host/Origin، حماية الإطارات، منع تنزيل الملفات المخفية والنسخ الاحتياطية والقواعد، إخفاء رموز التنزيل من السجل، رسائل أخطاء مزود لا تعيد مفاتيح، وكتابة إعدادات آمنة من مشكلة رابط ملف مؤقت.
+- الأمان: أثبت طلب HTTP بالذاكرة على قاعدة اختبار أن تسجيل الدخول يقبل جدول مستخدمين يرفعه المتصفح ويصدر جلسة مدير. هذه ثغرة مفتوحة تحتاج مخزن هوية موثوقًا بالخادم. الأرقام السرية ومفاتيح المزود المحفوظة غير مشفرة. التفاصيل وأولويات الإصلاح في `SECURITY.md`.
+- التحقق: نجح 78 اختبار Python محدد و9 اختبارات تدفق إعداد في Node، وفحوص الصياغة والفرق. تشغيل المجموعة الكاملة: 314 اختبارًا، صفر إخفاقات assertions، و14 خطأ بسبب منع ربط الشبكة، ولا أخطاء أخرى. هذه ليست نتيجة مرور كامل.
+- التعطّل: لم يكن رزق يستمع على 8000 عند الفحص، وتشغيله فشل لأن البيئة تمنع فتح منفذ؛ مضيف المتصفح غير متاح، فلم تُشاهد الواجهة بصريًا. إضافة GitHub المتصلة تتيح القراءة فقط، والوصول للشبكة من Git غير متاح. لا يُدّعى تشغيل التطبيق أو نشر التحديث.
+- الملفات: `agent/runtime/web/setup.*` و`setup-entry.js`، و`rizq-pos/assets/rizq-design.css` و`rizq-boot.js`، و`rizq-pos/index.html`، و`agent/runtime/rizq_agent/web.py`، واختبارات الإعداد والأمان. تعليمات التشغيل في `README.md`.
+- النسخة السابقة للملفات المعدّلة: `/private/tmp/rizq-before-modern-setup-20261109-130557`. مسار ملاحظات Alfred المحدد غير موجود، لذلك سُجّلت نتيجة المهمة هنا.

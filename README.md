@@ -17,7 +17,7 @@ Arabic-first · runs on your machine · free local models · no cloud, no subscr
 [![Tests](https://img.shields.io/badge/tests-234%20passing-79aa82.svg)](#testing)
 [![Python](https://img.shields.io/badge/python-3.9%2B-3b82f6.svg)](#requirements)
 [![Model cost](https://img.shields.io/badge/model%20cost-0%20SAR-79aa82.svg)](#the-ai-agent)
-[![Security](https://img.shields.io/badge/security-audited-79aa82.svg)](SECURITY.md)
+[![Security](https://img.shields.io/badge/security-open%20findings-e5a34b.svg)](SECURITY.md)
 
 </div>
 
@@ -113,7 +113,7 @@ the existing web interface; platform builds and data migration still need valida
 
 ### Requirements
 
-- **macOS or Linux**, Python **3.9+** (no packages to install — standard library only)
+- **macOS or Linux**, Python **3.11+ recommended** (3.9 remains code-compatible but is end-of-life; no Python packages to install — standard library only)
 - A modern browser
 - *Optional:* [Ollama](https://ollama.com) for the conversational and code-writing paths
 
@@ -126,7 +126,18 @@ python3 -m rizq_agent web --port 8000          # this device only
 python3 -m rizq_agent web --port 8000 --lan    # also phones and tablets on this Wi-Fi
 ```
 
-Then open **<http://127.0.0.1:8000/pos/>**.
+Then open **<http://127.0.0.1:8000/setup/>** for the guided setup, or
+**<http://127.0.0.1:8000/pos/>** for an existing cashier workspace.
+
+The Arabic setup uses the same design as the cashier: soft surfaces, rounded controls,
+gold accents, and light/dark themes. It checks the real server, its database and the
+browser's ability to save data, then opens the cashier. A fresh browser is guided through
+setup automatically; existing cashier databases and signed-in users are preserved.
+You can reopen **دليل الإعداد والتشغيل** from the cashier footer at any time.
+
+The setup includes copyable macOS/Linux and Windows startup commands. It is local web
+onboarding, not a standalone system installer. Python (and Git for cloning) must already
+be installed. Local model downloads remain optional in owner Settings.
 
 On macOS you can double-click **`تشغيل رزق.command`** instead — it checks your setup,
 starts the server and opens the cashier. **`إيقاف رزق.command`** stops it.
@@ -142,9 +153,10 @@ ollama pull qwen2.5-coder:7b   # writing code changes
 ```
 
 For cloud AI, sign in as the owner on this device and open **الإعدادات → إعدادات المساعد الذكي**
-inside the cashier. Choose OpenAI or Claude, enter its API key and save. The key is kept only in
-server memory and must be entered again after a restart. The key is not validated until
-the first model request. Cloud providers may receive the message and tool results and
+inside the cashier. Choose OpenAI or Claude, enter its API key and save. The provider, model and key are saved in an owner-readable file on this device
+(`agent/runtime/data/ai_settings.json`, mode `0600`, gitignored). This file is **not encrypted**.
+The key is checked with the selected provider when you save; that check can incur a small
+provider charge. Use local rules/Ollama to avoid paid calls. Cloud providers may receive the message and tool results and
 may charge for usage; local rules and Ollama avoid those cloud calls. Common supported
 questions use verified rules first; the model is called when those rules require it.
 The separate code-change assistant still requires Ollama and a code-admin password.
@@ -316,9 +328,21 @@ The live app's "today" is the calendar day, the same as the dashboard; a day wit
 
 ## Testing
 
+The setup and request-hardening checks can also run without opening a port:
+
+```bash
+node --test agent/runtime/tests/setup_flow.test.cjs
+cd agent/runtime
+python3 -m unittest tests.test_http_hardening tests.test_ai_settings tests.test_security tests.test_web tests.test_pos_bundle tests.test_models
+```
+
+The 9 setup tests and 78 targeted Python tests passed in the 9 Nov 2026 review.
+Browser rendering and actual server startup were blocked by the review environment.
+See [SECURITY.md](SECURITY.md) for the full scope and unresolved findings.
+
 ```bash
 cd agent/runtime
-python3 -m unittest discover -s tests          # 234 tests
+python3 -m unittest discover -s tests          # includes HTTP tests; needs local socket access
 python3 -m unittest tests.test_scenarios       # the five situations above
 python3 -m rizq_agent requests --split dev   # owner-request evaluation
 python3 -m rizq_agent rizq eval --split dev  # planted faults on the real database
@@ -394,9 +418,17 @@ Rizq.md              the full engineering record: decisions, results, known prob
 
 ## Security
 
-Authentication is server-side, roles are deny-by-default, owners can enable TOTP two-factor,
-every route is rate limited, and every allowed or denied action is logged. A full audit —
-including the three things that are **not** done — is in [SECURITY.md](SECURITY.md).
+**Local prototype; not approved for public hosting or untrusted multi-user use.** Login
+currently accepts the browser's uploaded users table as its identity authority, PINs are
+stored in plain text, and saved provider keys are not encrypted. The November review
+reproduced an owner-session forgery using a synthetic database. Request hardening does
+not resolve that identity flaw. Details and remediation priorities: [SECURITY.md](SECURITY.md).
+
+
+Agent tools enforce deny-by-default roles and owners can enable TOTP two-factor.
+Login and expensive routes have rate limits. These controls do not fix the uploaded
+identity-table trust problem described above. The current review and remaining work
+are in [SECURITY.md](SECURITY.md).
 
 ## Licence
 
