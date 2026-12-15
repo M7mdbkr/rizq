@@ -1,0 +1,17 @@
+{
+  "name": "رزق — لوحة المالك",
+  "short_name": "رزق المالك",
+  "description": "مبيعات كل أجهزتك مباشرة",
+  "lang": "ar",
+  "dir": "rtl",
+  "id": "/owner/",
+  "start_url": "/owner/",
+  "scope": "/owner/",
+  "display": "standalone",
+  "background_color": "#18211b",
+  "theme_color": "#18211b",
+  "icons": [
+    {"src": "/owner/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "/owner/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

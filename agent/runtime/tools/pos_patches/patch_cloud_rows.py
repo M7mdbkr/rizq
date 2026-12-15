@@ -1,0 +1,94 @@
+"""Re-runnable surgical patch for the compiled Rizq POS bundle: a read-only table reader for cloud sync.
+
+Same contract as the other patches: exact-string replacement of a unique literal in
+`rizq-pos/assets/index-*.js`, idempotent, `--check` dry-runs, timestamped `.bak` on first write.
+
+C1 Rizq Cloud needs the rows of the business tables to send only what changed. The live
+   database (`F`, sql.js) was reachable only as a whole file through rizqExportSnapshot.
+   `window.rizqTableRows(name)` returns {pk, columns, values} for ONE table:
+     * the name must be a plain identifier (never sqlite_*), and it is quoted;
+     * the statement is a fixed `SELECT *`; there is no way to pass SQL in;
+     * a missing table returns null instead of throwing.
+   Nothing here can write to the till's database.
+
+Proper fix when the React source is used instead (RIZQ-CLOUD-1): expose a typed read API from
+the database module itself.
+"""
+from __future__ import annotations
+
+import datetime
+import glob
+import os
+import shutil
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+POS = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "rizq-pos"))
+
+C1_OLD = "window.rizqExportSnapshot=()=>F?F.export():null"
+C1_NEW = ("window.rizqExportSnapshot=()=>F?F.export():null;"
+          "window.rizqTableRows=t=>{if(!F||!/^(?!sqlite_)[a-z_][a-z0-9_]{0,39}$/.test(String(t)))return null;"
+          "try{let i=F.exec(`PRAGMA table_info(\"${t}\")`);if(!i.length)return null;"
+          "let c=i[0].values.map(r=>r[1]),k=i[0].values.filter(r=>r[5]).map(r=>r[1]),"
+          "d=F.exec(`SELECT * FROM \"${t}\"`);"
+          "return{pk:k.length===1?k[0]:null,columns:c,values:d.length?d[0].values:[]}}catch(e){return null}}")
+
+PATCHES = [
+    ("C1  read-only table rows for cloud sync", C1_OLD, C1_NEW),
+]
+
+
+def bundle_path() -> str:
+    hits = glob.glob(os.path.join(POS, "assets", "index-*.js"))
+    hits = [h for h in hits if not h.endswith(".bak")]
+    if len(hits) != 1:
+        raise SystemExit(f"expected exactly one assets/index-*.js in {POS}, found {len(hits)}")
+    return hits[0]
+
+
+def main(check_only: bool = False) -> int:
+    path = bundle_path()
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    original = text
+    report, applied, already, missing = [], 0, 0, 0
+
+    for label, old, new in PATCHES:
+        if new in text:
+            report.append(f"  = {label}: already patched")
+            already += 1
+            continue
+        n = text.count(old)
+        if n != 1:
+            report.append(f"  ! {label}: target found {n} times (expected 1) - NOT applied")
+            missing += 1
+            continue
+        text = text.replace(old, new, 1)
+        report.append(f"  + {label}: applied")
+        applied += 1
+
+    print(f"bundle: {path}")
+    print("\n".join(report))
+
+    if missing:
+        print(f"\n{missing} patch target(s) not found as a unique string. Nothing written.")
+        return 2
+    if check_only:
+        print("\ncheck-only: no file written.")
+        return 0 if not applied else 1
+    if text == original:
+        print("\nno change needed.")
+        return 0
+
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = f"{path}.before-cloud-patch-{stamp}.bak"
+    shutil.copy2(path, backup)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    print(f"\nbackup: {backup}")
+    print(f"written: {path}  ({applied} applied, {already} already in place)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(check_only="--check" in sys.argv))

@@ -1,0 +1,10 @@
+.git
+**/__pycache__
+**/*.bak
+agent/runtime/data
+agent/runtime/results
+agent/runtime/fixtures
+agent/runtime/tests
+desktop
+deliverables
+docs

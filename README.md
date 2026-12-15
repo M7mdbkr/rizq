@@ -14,7 +14,7 @@ your own data, repairs it when it breaks, and fixes its own code.**
 Arabic-first · runs on your machine · free local models · no cloud, no subscription
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-d4af37.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-234%20passing-79aa82.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-383%20passing-79aa82.svg)](#testing)
 [![Python](https://img.shields.io/badge/python-3.9%2B-3b82f6.svg)](#requirements)
 [![Model cost](https://img.shields.io/badge/model%20cost-0%20SAR-79aa82.svg)](#the-ai-agent)
 [![Security](https://img.shields.io/badge/security-open%20findings-e5a34b.svg)](SECURITY.md)
@@ -94,6 +94,22 @@ address that is not loopback or a real private LAN.
 The owner turns on TOTP two-factor; from then on their PIN alone is not enough and a stolen
 code cannot be replayed. Staff keep signing in with a PIN, because a till cannot wait for
 somebody's phone.
+
+## Rizq Cloud: any device, anywhere, and the owner sees it live
+
+The till above works on one device. **Rizq Cloud** adds one small server the owner rents
+(about $5 a month):
+
+- **Install by opening a link.** The owner taps "add device" and shares the link. The far device
+  opens it, adds it to its home screen, and sells, even with no internet.
+- **The owner sees everything live** on a phone: today's sales for all branches, orders as they
+  happen, payment methods, staff, low stock, and which devices are online. A sale shows up in
+  about 5 seconds.
+- **The same verified numbers.** The hub keeps a replica of each till and runs the same
+  maker + checker skills on it, so the cloud cannot invent its own figures.
+- **Only what changed is sent.** A sale is a few hundred bytes. PINs never leave the device.
+
+Set it up: [docs/CLOUD.md](docs/CLOUD.md) · design: [docs/CLOUD-PLAN.md](docs/CLOUD-PLAN.md)
 
 ## How it works
 

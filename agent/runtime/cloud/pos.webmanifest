@@ -1,0 +1,17 @@
+{
+  "name": "رزق — الكاشير",
+  "short_name": "رزق",
+  "description": "كاشير رزق: يعمل بدون إنترنت ويرسل المبيعات للمالك عند توفر الاتصال",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#18211b",
+  "theme_color": "#18211b",
+  "icons": [
+    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

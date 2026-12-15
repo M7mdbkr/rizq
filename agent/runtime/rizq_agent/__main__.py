@@ -20,6 +20,7 @@ import csv
 import json
 import os
 import re
+import sys
 import time
 
 from .agent import AgentConfig, run_agent
@@ -226,6 +227,9 @@ def cmd_requests(a) -> None:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["cloud"]:             # Rizq Cloud hub: its own commands
+        from . import cloud
+        return cloud.main(sys.argv[2:])
     p = argparse.ArgumentParser(prog="rizq_agent")
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("demo"); d.add_argument("--faults", default="silent_drop+queue_loss")
