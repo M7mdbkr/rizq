@@ -14,7 +14,7 @@ your own data, repairs it when it breaks, and fixes its own code.**
 Arabic-first · runs on your machine · free local models · no cloud, no subscription
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-d4af37.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-383%20passing-79aa82.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-403%20passing-79aa82.svg)](#testing)
 [![Python](https://img.shields.io/badge/python-3.9%2B-3b82f6.svg)](#requirements)
 [![Model cost](https://img.shields.io/badge/model%20cost-0%20SAR-79aa82.svg)](#the-ai-agent)
 [![Security](https://img.shields.io/badge/security-open%20findings-e5a34b.svg)](SECURITY.md)

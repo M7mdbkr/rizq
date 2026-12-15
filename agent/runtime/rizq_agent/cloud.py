@@ -608,10 +608,13 @@ OWNER_HEADERS = {
 
 
 def pos_index_html() -> bytes:
-    """The cashier's own index.html, made installable: a manifest, and no local-agent bridge
-    (the hub has no assistant API; the owner asks from the dashboard instead)."""
+    """The cashier's own index.html, made installable: a manifest, and without the parts that
+    belong to a local install -- the agent bridge (no assistant API here) and the first-run
+    setup page (it checks the local server). On the hub, pairing is the setup."""
     html = (POS / "index.html").read_text(encoding="utf-8")
     html = html.replace('<script defer src="/web/pos-agent.js"></script>', "")
+    html = html.replace('<script src="/web/setup-entry.js"></script>', "")
+    html = re.sub(r'<footer class="rizq-setup-footer">.*?</footer>', "", html, flags=re.S)
     extra = ('<link rel="manifest" href="/manifest.webmanifest">'
              '<meta name="theme-color" content="#18211b">'
              '<link rel="apple-touch-icon" href="/icon-192.png">')

@@ -285,6 +285,8 @@ class CloudTest(unittest.TestCase):
         self.assertIn('rel="manifest"', html)
         self.assertIn("/web/pos-cloud.js", html)
         self.assertNotIn("pos-agent.js", html)
+        self.assertNotIn("setup-entry.js", html)        # local first-run setup stays local
+        self.assertNotIn("/setup/", html)
         s, manifest, _ = self.c.call("GET", "/manifest.webmanifest")
         manifest = json.loads(manifest)
         self.assertEqual(manifest["display"], "standalone")

@@ -1,6 +1,7 @@
 # Rizq Cloud: install anywhere, owner sees everything live
 
-Status: built on branch `claude/cloud-live-owner` (from `main` @ 1 Nov 2026).
+Status: built on branch `claude/cloud-live-owner`, rebased onto the Mac commit `2f776ba`
+(9 Nov 2026, setup UI + HTTP hardening), which is newer than `main` (1 Nov).
 
 ## 1. What Rizq has today (verified on `main`, 351 + 4 tests passing)
 
@@ -98,7 +99,8 @@ Decisions and why:
 
 | Check | Result |
 |---|---|
-| Full suite | **383 passing** (379 agent + 4 desktop); 28 new for the cloud |
+| Full suite (after rebasing onto the 9 Nov Mac commit) | **403 passing**: 390 agent + 4 desktop + 9 setup-flow (Node); 28 new for the cloud |
+| Locally installed till (hardened local server) pairing with the hub | works across origins; the till names the destination before sending; 0 requests refused by the local server |
 | Real browser (Chromium): sale rung up in the cashier UI → owner's open dashboard | arrived in **~4.8 s**, no reload, exact amount (2 × 65 + 15% VAT = 149.50) |
 | Shop offline: sell, then reconnect | till kept selling; chip showed "4 changes waiting"; owner unchanged meanwhile; sale arrived **0.4 s** after reconnect |
 | Installed app with no network: reload, sign in, sell | opens from the offline cache and issues the receipt |
@@ -109,3 +111,6 @@ Decisions and why:
 
 Found and fixed during review: the table reader could read `sqlite_master` (now refused),
 and a pairing link could have sent a till's data to any server (now: owner PIN + same-hub rule).
+After the rebase: the cashier now boots through `rizq-boot.js`, which imports the bundle at
+runtime, so the offline cache missed it. The service worker now follows small loader scripts.
+The hub also leaves out the first-run setup page, which only makes sense on a local install.
