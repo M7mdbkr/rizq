@@ -1,9 +1,14 @@
 /* Rizq Cloud, device side: send the till's changes to the owner's hub.
 
-   Selling never waits for this. Every few seconds the till's own tables are read
-   (window.rizqTableRows, read-only), each row is hashed, and only rows that changed
-   or disappeared since the last ACKNOWLEDGED push are sent. If the push fails (no
-   internet), nothing is marked as sent, so the next successful push carries it all.
+   Selling never waits for this:
+   * An idle till does no reading at all. The POS patch counts writes (rizqChangeMark), and
+     when nothing was written since the last acknowledged push, only a tiny heartbeat goes.
+   * When something changed, every table is compared row by row, 1000 rows a page, with a
+     pause between pages so the cashier screen never freezes. The write counter is only a
+     hint: a full comparison also runs every few minutes regardless.
+   * Only rows that changed or disappeared since the last ACKNOWLEDGED push are sent, in
+     chunks small enough for any connection. If a push fails (no internet), nothing is
+     marked as sent, so the next successful push carries it all.
 
    PINs are blanked here before anything is hashed or sent; the hub blanks them again.
    The device token lives in localStorage, like the agent token; the owner can revoke
@@ -13,7 +18,10 @@
   const TABLES = ['users', 'categories', 'products', 'orders', 'order_items', 'discount_codes',
     'stock_transactions', 'daily_ledger', 'customers', 'report_exports', 'payment_methods', 'stock_consumption'];
   const SECRET = new Set(['pin', 'password', 'passcode', 'token', 'secret', 'api_key', 'apikey']);
-  const VERSION = 'pos-cloud/1';
+  const VERSION = 'pos-cloud/2';
+  const STATE_VERSION = 2;          // state saved by an older pos-cloud is ignored: one full resend
+  const PAGE = 1000;
+  const CHUNK_BYTES = 2000000;      // well under the hub's 8 MB limit even uncompressed
 
   // 53-bit string hash (cyrb53): collisions are ~1 in 9e15 per pair of row versions.
   function hash(str) {
@@ -27,39 +35,101 @@
     return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
   }
 
-  /* Pure: given the current tables and the last acknowledged state, what to send.
-     read(name) -> {pk, columns, values} | null.  state -> {rev, tables: {name: {cols, rows: {pk: hash}}}} | null.
-     Returns {payload, next, changes}: `next` becomes the state only after the hub says OK. */
-  function diff(read, state) {
-    const full = !state || typeof state.rev !== 'number';
-    const payload = full ? {full: true, tables: {}} : {base_rev: state.rev, tables: {}};
-    const next = {tables: {}};
+  class Retry extends Error {}      // the till changed shape mid-read: try again next tick
+
+  /* Given the till's tables and the last acknowledged state, what to send.
+     readPage(name, afterRowid, limit) -> {pk, columns, values, last, done} | null
+     state -> {v, rev, tables: {name: {cols, rows: Map(pk -> hash)}}} | null
+     Returns {payload, next, changes}; `next` becomes the state only after the hub says OK.
+     Rows are kept in Maps, not objects: a key like "__proto__" or "constructor" must count
+     as an ordinary row. */
+  async function diff(readPage, state, pause) {
+    pause = pause || (() => Promise.resolve());
+    const usable = state && state.v === STATE_VERSION && typeof state.rev === 'number';
+    const full = !usable;
+    const out = {}, next = {v: STATE_VERSION, tables: {}};
     let changes = 0;
     for (const name of TABLES) {
-      const t = read(name);
-      if (!t || !t.pk || !t.columns || !t.columns.includes(t.pk)) continue;
-      const pkAt = t.columns.indexOf(t.pk);
-      const secretAt = t.columns.map((c, i) => SECRET.has(String(c).toLowerCase()) ? i : -1).filter(i => i >= 0);
-      const cols = t.columns.join('\u0001');
-      const prev = !full && state.tables && state.tables[name];
-      const sameShape = prev && prev.cols === cols;
-      const rows = {}, upsert = [];
-      for (const raw of t.values) {
-        const row = raw.slice();
-        for (const i of secretAt) row[i] = '';
-        const key = String(row[pkAt]);
-        const h = hash(JSON.stringify(row));
-        rows[key] = h;
-        if (!sameShape || prev.rows[key] !== h) upsert.push(row);
+      const prev = usable && state.tables ? state.tables[name] : null;
+      let meta = null, same = false, after = 0;
+      const rows = new Map(), upsert = [];
+      for (;;) {
+        const page = readPage(name, after, PAGE);
+        if (!page) { if (meta) throw new Retry(name); break; }
+        if (!page.pk || !page.columns || !page.columns.includes(page.pk)) break;
+        const cols = page.columns.join('\u0001');
+        if (!meta) {
+          meta = {pk: page.pk, columns: page.columns, cols, pkAt: page.columns.indexOf(page.pk),
+                  secretAt: page.columns.map((c, i) => SECRET.has(String(c).toLowerCase()) ? i : -1).filter(i => i >= 0)};
+          same = !!prev && prev.cols === cols;
+        } else if (meta.cols !== cols) {
+          throw new Retry(name);
+        }
+        for (const raw of page.values) {
+          const row = raw.slice();
+          for (const i of meta.secretAt) row[i] = '';
+          const key = String(row[meta.pkAt]);
+          const h = hash(JSON.stringify(row));
+          rows.set(key, h);
+          if (!same || prev.rows.get(key) !== h) upsert.push(row);
+        }
+        if (page.done) break;
+        after = page.last;
+        await pause();
       }
-      const del = sameShape ? Object.keys(prev.rows).filter(k => !(k in rows)) : [];
-      next.tables[name] = {cols, rows};
+      if (!meta) {                      // not readable right now: keep what the hub already has
+        if (prev) next.tables[name] = prev;
+        continue;
+      }
+      // Deletions count even when the columns changed: every row is resent with the new
+      // columns, and rows that are gone must still be removed from the hub.
+      const del = prev ? [...prev.rows.keys()].filter(k => !rows.has(k)) : [];
+      next.tables[name] = {cols: meta.cols, rows};
       if (full || upsert.length || del.length) {
-        payload.tables[name] = {pk: t.pk, columns: t.columns, upsert, delete: del};
+        out[name] = {pk: meta.pk, columns: meta.columns, upsert, delete: del};
         changes += upsert.length + del.length;
       }
     }
+    const payload = full ? {full: true, tables: out} : {base_rev: state.rev, tables: out};
     return {payload, next, changes};
+  }
+
+  /* Split one push into parts of at most ~maxBytes of rows. Every table of a full copy
+     appears in some part, even when empty, so the hub creates it. */
+  function chunkTables(tables, maxBytes) {
+    const parts = [];
+    let cur = {}, size = 0;
+    const flush = () => { parts.push(cur); cur = {}; size = 0; };
+    for (const name of Object.keys(tables)) {
+      const t = tables[name];
+      const slot = () => cur[name] || (cur[name] = {pk: t.pk, columns: t.columns, upsert: [], delete: []});
+      slot();
+      for (const [kind, list] of [['upsert', t.upsert], ['delete', t.delete]]) {
+        for (const item of list) {
+          const n = JSON.stringify(item).length + 1;
+          if (size > 0 && size + n > maxBytes) flush();
+          slot()[kind].push(item);
+          size += n;
+        }
+      }
+    }
+    if (!parts.length || Object.keys(cur).length) parts.push(cur);
+    return parts;
+  }
+
+  /* Send one push: a full copy as numbered chunks the hub assembles before showing it, a
+     delta as a chain of deltas (each starts from the rev the previous one produced). */
+  async function sendAll(payload, send, maxBytes) {
+    const parts = chunkTables(payload.tables, maxBytes || CHUNK_BYTES);
+    let out = null, rev = payload.base_rev;
+    for (let i = 0; i < parts.length; i++) {
+      const body = payload.full
+        ? {full: true, chunk: i, final: i === parts.length - 1, tables: parts[i], app_version: VERSION}
+        : {base_rev: rev, tables: parts[i], app_version: VERSION};
+      out = await send(body);
+      rev = out.rev;
+    }
+    return out;
   }
 
   /* "https://hub.example.com/#pair=ABCD-EFGH" or a bare code (when served by the hub). */
@@ -87,14 +157,16 @@
     return !servedByHub || target === here;
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = {diff, hash, parsePairLink, ownerPinOk, allowedHub, TABLES, SECRET};
+  if (typeof module !== 'undefined' && module.exports) module.exports = {diff, chunkTables, sendAll, hash, parsePairLink, ownerPinOk, allowedHub, Retry, TABLES, SECRET, PAGE};
   if (typeof window === 'undefined' || !root.document) return;
 
   // ------------------------------------------------------------------ browser
   const CONF = 'rizq-cloud';
   const servedByHub = !!document.querySelector('link[rel="manifest"][href="/manifest.webmanifest"]');
   let conf = (() => { try { return JSON.parse(localStorage.getItem(CONF) || 'null'); } catch (e) { return null; } })();
+  const FULL_EVERY = 5 * 60 * 1000;    // compare everything at least this often, write counter or not
   let state = null, busy = false, last = {ok: 0, error: '', pending: 0}, timer = null, backoff = 5000;
+  let lastMark = null, lastScan = 0;   // in memory: after a reload the first tick compares everything
   const saveConf = c => { conf = c; try { c ? localStorage.setItem(CONF, JSON.stringify(c)) : localStorage.removeItem(CONF); } catch (e) {} };
 
   if (servedByHub && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -128,28 +200,49 @@
     return out;
   }
 
+  const pause = () => new Promise(r => setTimeout(r, 0));
+  const sameMark = (a, b) => !!a && !!b && a.hook && a.id === b.id && a.n === b.n;
+
+  const push = payload => sendAll(payload, body => post(conf.hub + '/cloud/api/sync', body, conf.token), CHUNK_BYTES);
+
   async function syncNow() {
-    if (busy || !conf || !conf.token || typeof root.rizqTableRows !== 'function' || !root.rizqTableRows('orders')) return;
+    if (busy || !conf || !conf.token || typeof root.rizqTablePage !== 'function' || typeof root.rizqChangeMark !== 'function') return;
+    const mark = root.rizqChangeMark();
+    if (!mark) return;                            // the till's database is not open yet
     busy = true;
     try {
       if (state === null) state = (await loadState(conf.device_id)) || {};
-      const {payload, next, changes} = diff(n => root.rizqTableRows(n), state.rev === undefined ? null : state);
-      last.pending = changes;
-      payload.app_version = VERSION;
-      const out = await post(conf.hub + '/cloud/api/sync', payload, conf.token);
-      next.rev = out.rev;
-      state = next; await saveState(conf.device_id, next);
+      const known = state.v === STATE_VERSION && typeof state.rev === 'number';
+      let out;
+      if (known && sameMark(mark, lastMark) && Date.now() - lastScan < FULL_EVERY) {
+        // Nothing was written since the last acknowledged push: a heartbeat, no reading.
+        out = await post(conf.hub + '/cloud/api/sync', {base_rev: state.rev, tables: {}, app_version: VERSION}, conf.token);
+      } else {
+        const {payload, next, changes} = await diff((n, a, l) => root.rizqTablePage(n, a, l), known ? state : null, pause);
+        last.pending = changes;
+        out = await push(payload);
+        next.rev = out.rev;
+        state = next; await saveState(conf.device_id, next);
+        lastScan = Date.now();
+      }
+      lastMark = mark;                            // taken BEFORE reading: a write during the read shows next tick
       if (out.name && out.name !== conf.name) saveConf({...conf, name: out.name});
       last = {ok: Date.now(), error: '', pending: 0}; backoff = 5000;
     } catch (e) {
-      if (e.code === 'resync') { state = {}; await saveState(conf.device_id, null); backoff = 500; }
+      lastMark = null;
+      if (e instanceof Retry) { backoff = 1000; }
+      else if (e.code === 'resync') { state = {}; await saveState(conf.device_id, null); backoff = 500; }
       else if (e.status === 401) { await saveState(conf.device_id, null); saveConf(null); state = null; last.error = 'أُلغي ربط هذا الجهاز من لوحة المالك'; }
+      else if (e.status >= 400 && e.status < 500 && e.status !== 429) {
+        // The hub refused this data. Say so plainly instead of looking like a network problem.
+        last.error = 'السحابة رفضت البيانات: ' + (e.message || e.status); backoff = Math.min(backoff * 2, 300000);
+      }
       else { last.error = navigator.onLine === false ? 'بانتظار الإنترنت' : (e.message || 'تعذر الاتصال'); backoff = Math.min(backoff * 2, 60000); }
     } finally {
       busy = false; paint(); schedule();
     }
   }
-  function schedule(ms) { clearTimeout(timer); if (conf) timer = setTimeout(syncNow, ms != null ? ms : (last.error ? backoff : 8000)); }
+  function schedule(ms) { clearTimeout(timer); if (conf) timer = setTimeout(syncNow, ms != null ? ms : (last.error || backoff < 5000 ? backoff : 8000)); }
   root.rizqCloudSyncNow = () => { clearTimeout(timer); return syncNow(); };
   root.rizqCloudStatus = () => ({paired: !!conf, hub: conf && conf.hub, name: conf && conf.name, ...last});
 

@@ -99,7 +99,7 @@ Decisions and why:
 
 | Check | Result |
 |---|---|
-| Full suite (after rebasing onto the 9 Nov Mac commit) | **403 passing**: 390 agent + 4 desktop + 9 setup-flow (Node); 28 new for the cloud |
+| Full suite (after rebasing onto the 9 Nov Mac commit, plus review fixes) | **415 passing**: 402 agent + 4 desktop + 9 setup-flow (Node); 40 for the cloud |
 | Locally installed till (hardened local server) pairing with the hub | works across origins; the till names the destination before sending; 0 requests refused by the local server |
 | Real browser (Chromium): sale rung up in the cashier UI → owner's open dashboard | arrived in **~4.8 s**, no reload, exact amount (2 × 65 + 15% VAT = 149.50) |
 | Shop offline: sell, then reconnect | till kept selling; chip showed "4 changes waiting"; owner unchanged meanwhile; sale arrived **0.4 s** after reconnect |
@@ -107,6 +107,7 @@ Decisions and why:
 | Owner figures vs the till's own verified skills | equal (today, 7 days, low stock, row counts per table) |
 | Sale payload | 3 rows, a few hundred bytes, vs ~1 MB for a first full sync |
 | Pairing with a cashier's PIN / to a foreign hub | both refused |
+| Idle till (no sales) | sends a heartbeat only: 0 pages read across 6 ticks |
 | Docker image | builds (181 MB), runs as non-root, contains no fixture databases; Compose and Caddyfile validate |
 
 Found and fixed during review: the table reader could read `sqlite_master` (now refused),
@@ -114,3 +115,15 @@ and a pairing link could have sent a till's data to any server (now: owner PIN +
 After the rebase: the cashier now boots through `rizq-boot.js`, which imports the bundle at
 runtime, so the offline cache missed it. The service worker now follows small loader scripts.
 The hub also leaves out the first-run setup page, which only makes sense on a local install.
+
+A second, high-effort review found 10 more issues, all fixed with tests:
+- one till with odd data no longer blanks the owner's whole dashboard (each device is read on its own);
+- "today" now rolls over at midnight even when no till syncs;
+- a lost replica on the hub asks the till for a full resend instead of failing forever;
+- heartbeats keep "last seen" fresh without waking every owner screen;
+- deletes still reach the owner after a column is added, or while a table can't be read;
+- an idle till no longer rescans every table each tick (write counter + full compare every 5 min);
+- a stranger guessing pairing codes can no longer lock the owner out (limit is per address);
+- very long text is cut instead of stalling sync, and big shops send the first copy in ~2 MB chunks;
+- a malformed request size is a 400, not a crash;
+- the setup guide now matches the app (owner PIN, ☁ chip).

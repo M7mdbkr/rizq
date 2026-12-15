@@ -33,8 +33,33 @@ C1_NEW = ("window.rizqExportSnapshot=()=>F?F.export():null;"
           "d=F.exec(`SELECT * FROM \"${t}\"`);"
           "return{pk:k.length===1?k[0]:null,columns:c,values:d.length?d[0].values:[]}}catch(e){return null}}")
 
+# C2 Two read-only helpers so an idle till costs nothing and a busy one never freezes:
+#    rizqTablePage(name, afterRowid, limit): one page of a table, in rowid order. Both numbers
+#      are coerced to integers before they reach SQL; the name is checked as in C1.
+#    rizqChangeMark(): {id, n, hook}. `n` counts writes through sqlite's update hook. sql.js
+#      closes and reopens the database inside export() (which the POS calls on every save)
+#      and does not re-attach the hook, so export is wrapped to re-attach it and to count
+#      itself as a change. `id` changes when the POS swaps in a new database object.
+#      The hook is only a hint: pos-cloud.js still compares every row, and also does so
+#      every few minutes regardless, which covers writes sqlite does not report
+#      (e.g. DELETE without WHERE uses the truncate optimisation and skips the hook).
+C2_OLD = C1_NEW
+C2_NEW = (C1_NEW + ";"
+          "window.rizqTablePage=(t,a,n)=>{if(!F||!/^(?!sqlite_)[a-z_][a-z0-9_]{0,39}$/.test(String(t)))return null;"
+          "try{let i=F.exec(`PRAGMA table_info(\"${t}\")`);if(!i.length)return null;"
+          "let c=i[0].values.map(r=>r[1]),k=i[0].values.filter(r=>r[5]).map(r=>r[1]),"
+          "m=Math.max(1,Math.min(5000,Math.floor(Number(n))||1000)),f=Math.max(0,Math.floor(Number(a))||0),"
+          "d=F.exec(`SELECT rowid,* FROM \"${t}\" WHERE rowid>${f} ORDER BY rowid LIMIT ${m}`),v=d.length?d[0].values:[];"
+          "return{pk:k.length===1?k[0]:null,columns:c,values:v.map(r=>r.slice(1)),last:v.length?v[v.length-1][0]:f,done:v.length<m}}"
+          "catch(e){return null}};"
+          "window.rizqChangeMark=()=>{if(!F)return null;let d=F;if(!d.__rizqId){d.__rizqId=Math.random().toString(36).slice(2);d.__rizqN=0;"
+          "let h=()=>{d.__rizqN++};try{d.updateHook(h);let x=d.export;"
+          "d.export=function(){let r=x.apply(d,arguments);try{d.updateHook(h)}catch(e){}d.__rizqN++;return r}}"
+          "catch(e){d.__rizqHookless=1}}return{id:d.__rizqId,n:d.__rizqN,hook:!d.__rizqHookless}}")
+
 PATCHES = [
     ("C1  read-only table rows for cloud sync", C1_OLD, C1_NEW),
+    ("C2  paged reads and a change mark for cloud sync", C2_OLD, C2_NEW),
 ]
 
 

@@ -31,6 +31,7 @@ import sqlite3
 import threading
 import time
 import zlib
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -54,7 +55,7 @@ PAIR_TTL = 15 * 60
 ONLINE_WINDOW = 90              # seconds since the last sync for a device to count as online
 MAX_BODY = 8 * 1024 * 1024      # compressed request
 MAX_INFLATED = 64 * 1024 * 1024
-MAX_TEXT = 20_000
+MAX_TEXT = 100_000         # longer text is cut, not refused: one long note must not stall a till
 MAX_WAIT = 25
 
 STATIC_OWNER = {"owner.html", "owner.js", "owner.css", "owner.webmanifest", "owner-sw.js",
@@ -65,6 +66,14 @@ class CloudError(Exception):
     def __init__(self, message: str, status: int = 400, code: str = "bad_request"):
         super().__init__(message)
         self.status, self.code = status, code
+
+
+def _day_key() -> str:
+    """Which calendar day the figures are for. Live: the UTC day, the same clock the till's own
+    dashboard uses (date('now')). Frozen evaluations ("latest") depend on the data alone."""
+    if skills.CLOCK == "real":
+        return datetime.now(timezone.utc).date().isoformat()
+    return "latest"
 
 
 def _hash(token: str) -> str:
@@ -91,8 +100,14 @@ class Hub:
         os.chmod(self.dir, 0o700)
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)
+        # `version` moves only when what the owner sees changes (data, devices). A heartbeat
+        # just refreshes last_seen, which every overview reads fresh; it must not wake every
+        # owner screen and recompute every till's figures 8 times a minute per device.
         self.version = 0
-        self._cache: tuple[int, dict] | None = None
+        # device id -> ((rev, utc day), figures). Keyed on the day too: "today" rolls over at
+        # midnight even if no till syncs, and yesterday's sales must not stay "today".
+        self._figures: dict[str, tuple[tuple, dict]] = {}
+        self._assembling: dict[str, int] = {}      # device id -> next chunk of a full sync
         self.limiter = security.RateLimiter()
         self.meta_path = self.dir / "hub.sqlite"
         with self._meta() as db:
@@ -153,8 +168,9 @@ class Hub:
         return {"code": f"{raw[:4]}-{raw[4:]}", "expires_in": PAIR_TTL}
 
     def claim(self, code: str, name: str, client: str) -> dict:
+        # Per address only. A hub-wide cap would let anyone lock the owner out of pairing.
+        # Guessing is hopeless anyway: 31^8 codes, each alive 15 minutes, 10 tries a minute.
         self.limiter.check("pair", client, 10, 60)
-        self.limiter.check("pair", "*", 60, 600)        # a botnet guessing codes still hits a wall
         name = re.sub(r"\s+", " ", str(name or "")).strip()[:60] or "جهاز كاشير"
         with self.lock, self._meta() as db:
             row = db.execute("SELECT expires, used FROM pairing WHERE code_hash = ?",
@@ -184,6 +200,9 @@ class Hub:
         with self.lock, self._meta() as db:
             db.execute("DELETE FROM devices WHERE id = ?", (device_id,))
             path.unlink(missing_ok=True)
+            path.with_suffix(".tmp").unlink(missing_ok=True)
+            self._figures.pop(device_id, None)
+            self._assembling.pop(device_id, None)
         self._bump()
 
     def rename_device(self, device_id: str, name: str) -> None:
@@ -196,9 +215,22 @@ class Hub:
 
     # ------------------------------------------------------------------ sync
     def sync(self, token: str, payload: dict) -> dict:
+        """Apply one push from a device.
+
+        delta:  {"base_rev": n, "tables": {...}}            -- must start from the hub's rev
+        full:   {"full": true, "chunk": i, "final": bool, "tables": {...}}
+                A full copy may arrive in chunks (big tills, size limits). It is built in a
+                side file and swapped in only when the final chunk lands, so the owner never
+                sees half a till. A missing or out-of-order chunk restarts the full copy.
+        """
         device = self.device_for(token)
-        self.limiter.check("sync", device["id"], 120, 60)
+        self.limiter.check("sync", device["id"], 240, 60)
         full = bool(payload.get("full"))
+        try:
+            chunk = int(payload.get("chunk", 0))
+        except (TypeError, ValueError):
+            raise CloudError("رقم الجزء غير صحيح")
+        final = bool(payload.get("final", True))
         tables = payload.get("tables") or {}
         if not isinstance(tables, dict):
             raise CloudError("صيغة المزامنة غير صحيحة")
@@ -207,56 +239,91 @@ class Hub:
             raise CloudError(f"جدول غير مسموح: {str(unknown[0])[:40]}")
         with self.lock:
             device = self.device_for(token)       # re-read under the lock: rev may have moved
-            if not full and payload.get("base_rev") != device["rev"]:
-                raise CloudError("النسخة في السحابة تغيّرت؛ أعد إرسال كل البيانات", 409, "resync")
-            target = self.replica_path(device["id"])
-            work = target.with_suffix(".tmp") if full else target
+            dev_id = device["id"]
+            target = self.replica_path(dev_id)
             if full:
-                work.unlink(missing_ok=True)
-            changed = any((spec or {}).get("upsert") or (spec or {}).get("delete")
-                          for spec in tables.values()) or full
-            if changed:
+                work = target.with_suffix(".tmp")
+                if chunk == 0:
+                    work.unlink(missing_ok=True)
+                    self._assembling[dev_id] = 0
+                if self._assembling.get(dev_id) != chunk:
+                    self._assembling.pop(dev_id, None)
+                    raise CloudError("انقطع إرسال النسخة الكاملة؛ يبدأ من جديد", 409, "resync")
+            else:
+                work = target
+                if payload.get("base_rev") != device["rev"]:
+                    raise CloudError("النسخة في السحابة تغيّرت؛ أعد إرسال كل البيانات", 409, "resync")
+                if not target.exists():
+                    # The replica was lost (restored backup, wiped disk). Deltas on an empty
+                    # file would leave the owner with only the latest rows, silently.
+                    raise CloudError("نسخة هذا الجهاز في السحابة مفقودة؛ أعد إرسال كل البيانات", 409, "resync")
+            has_rows = any((spec or {}).get("upsert") or (spec or {}).get("delete")
+                           for spec in tables.values() if isinstance(spec, dict))
+            if full or has_rows:
                 db = sqlite3.connect(work, isolation_level=None)
                 try:
                     db.execute("BEGIN")
+                    db.execute("PRAGMA user_version = 1")      # the file exists even for an empty till
                     for name, spec in tables.items():
                         _apply_table(db, name, spec)
                     db.execute("COMMIT")
                 except Exception:
                     db.execute("ROLLBACK")
+                    if full:
+                        self._assembling.pop(dev_id, None)
                     raise
                 finally:
                     db.close()
-                if full:
-                    os.replace(work, target)
             now = time.time()
-            rev = device["rev"] + 1 if changed else device["rev"]
+            visible = has_rows if not full else final       # did what the owner sees change?
+            if full and final:
+                os.replace(work, target)
+                self._assembling.pop(dev_id, None)
+            elif full:
+                self._assembling[dev_id] = chunk + 1
+            rev = device["rev"] + 1 if visible else device["rev"]
             with self._meta() as meta:
                 meta.execute("UPDATE devices SET rev = ?, last_seen = ?, app_version = ?"
-                             + (", last_change = ?" if changed else "") + " WHERE id = ?",
+                             + (", last_change = ?" if visible else "") + " WHERE id = ?",
                              (rev, now, str(payload.get("app_version", ""))[:40])
-                             + ((now,) if changed else ()) + (device["id"],))
-        self._bump()     # a heartbeat matters too: the device just came online
-        return {"ok": True, "rev": rev, "device_id": device["id"], "name": device["name"]}
+                             + ((now,) if visible else ()) + (dev_id,))
+        if visible:
+            self._bump()
+        out = {"ok": True, "rev": rev, "device_id": dev_id, "name": device["name"]}
+        if full and not final:
+            out["next_chunk"] = chunk + 1
+        return out
 
     # ------------------------------------------------------------------ owner view
     def wait_for_change(self, since: int, wait: float) -> None:
         with self.changed:
             self.changed.wait_for(lambda: self.version > since, timeout=max(0.0, min(wait, MAX_WAIT)))
 
+    def _figures_for(self, device: dict) -> dict:
+        """One device's figures, recomputed only when its data or the calendar day changed.
+        Whatever goes wrong with one till's data stays on that till's card."""
+        key = (device["rev"], _day_key())
+        cached = self._figures.get(device["id"])
+        if cached and cached[0] == key:
+            return cached[1]
+        try:
+            figures = _device_figures(self.replicas / f"{device['id']}.sqlite")
+        except Exception as e:      # noqa: BLE001 -- isolation is the point
+            print("[rizq-cloud] figures failed for", device["id"], type(e).__name__, e)
+            figures = {"synced": True, "error": "تعذر قراءة بيانات هذا الجهاز"}
+        with self.lock:
+            self._figures[device["id"]] = (key, figures)
+        return figures
+
     def overview(self) -> dict:
         with self.lock:
             version = self.version
-            if self._cache and self._cache[0] == version:
-                cached = dict(self._cache[1])
-                cached["now"] = time.time()
-                return cached
             with self._meta() as db:
                 devices = [dict(r) for r in db.execute("SELECT id, name, rev, created_at, last_seen, "
                                                        "last_change, app_version FROM devices ORDER BY created_at")]
         out = []
         for d in devices:
-            d.update(_device_figures(self.replicas / f"{d['id']}.sqlite"))
+            d.update(self._figures_for(d))
             out.append(d)
         ok = [d for d in out if d.get("today", {}).get("status") == "ok"]
         combined = {
@@ -266,13 +333,8 @@ class Hub:
             "vat_today": skills.r2(sum(d["today"]["vat"] for d in ok)),
             "unverified_devices": [d["name"] for d in out if d.get("synced") and d not in ok],
         }
-        result = {"version": version, "devices": out, "combined": combined,
-                  "online_window": ONLINE_WINDOW}
-        with self.lock:
-            self._cache = (version, result)
-        result = dict(result)
-        result["now"] = time.time()
-        return result
+        return {"version": version, "devices": out, "combined": combined,
+                "online_window": ONLINE_WINDOW, "now": time.time()}
 
 
 class _Closing:
@@ -288,14 +350,14 @@ class _Closing:
         self.db.close()
 
 
-def _scalar(value):
-    if value is None or isinstance(value, (int, float)):
-        return value
-    if isinstance(value, bool):
-        return int(value)
+def _scalar(value, key: bool = False):
+    if value is None or isinstance(value, (bool, int, float)):
+        return int(value) if isinstance(value, bool) else value
     if isinstance(value, str):
         if len(value) > MAX_TEXT:
-            raise CloudError("قيمة أطول من المسموح")
+            if key:     # cutting a primary key could merge two rows: refuse that one
+                raise CloudError("مفتاح أطول من المسموح")
+            return value[:MAX_TEXT]
         return value
     raise CloudError("قيمة غير مدعومة في المزامنة")
 
@@ -324,6 +386,7 @@ def _apply_table(db: sqlite3.Connection, name: str, spec: dict) -> None:
             if c not in have:
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {_q(c)}")
     secret_idx = [i for i, c in enumerate(columns) if c.lower() in SECRET_COLUMNS]
+    pk_at = columns.index(pk)
     rows = spec.get("upsert") or []
     if not isinstance(rows, list):
         raise CloudError("صيغة الصفوف غير صحيحة")
@@ -333,7 +396,7 @@ def _apply_table(db: sqlite3.Connection, name: str, spec: dict) -> None:
     for row in rows:
         if not isinstance(row, list) or len(row) != len(columns):
             raise CloudError(f"صف غير مكتمل في {name}")
-        values = [_scalar(v) for v in row]
+        values = [_scalar(v, i == pk_at) for i, v in enumerate(row)]
         for i in secret_idx:
             values[i] = ""          # never stored in the cloud, whatever the device sent
         clean.append(values)
@@ -341,7 +404,7 @@ def _apply_table(db: sqlite3.Connection, name: str, spec: dict) -> None:
     deletes = spec.get("delete") or []
     if not isinstance(deletes, list):
         raise CloudError("صيغة الحذف غير صحيحة")
-    db.executemany(f"DELETE FROM {table} WHERE {_q(pk)} = ?", [(_scalar(k),) for k in deletes])
+    db.executemany(f"DELETE FROM {table} WHERE {_q(pk)} = ?", [(_scalar(k, True),) for k in deletes])
 
 
 def _device_figures(path: pathlib.Path) -> dict:
@@ -359,8 +422,8 @@ def _device_figures(path: pathlib.Path) -> dict:
         def verified(skill: str, params: dict) -> dict:
             try:
                 res = skills.run(db, skill, params)
-            except sqlite3.Error as e:
-                return {"status": "error", "error": str(e)}
+            except Exception as e:      # noqa: BLE001 -- e.g. a NULL stock in one product
+                return {"status": "error", "error": type(e).__name__}
             if res.get("status") == "ok":
                 return {"status": "ok", **res["value"]}
             return {"status": res.get("status", "error")}
@@ -479,8 +542,14 @@ class Handler(BaseHTTPRequestHandler):
                  ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf"}
         self.send_bytes(path.read_bytes(), types.get(path.suffix, "application/octet-stream"), cache, extra)
 
+    def content_length(self) -> int:
+        try:
+            return int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise CloudError("Content-Length غير صحيح")
+
     def read_body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
+        length = self.content_length()
         if length <= 0 or length > MAX_BODY:
             raise CloudError("حجم الطلب غير مسموح", 413, "too_large")
         raw = self.rfile.read(length)
@@ -586,7 +655,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/cloud/api/owner/") or path.startswith("/cloud/api/pair/new"):
             hub.limiter.check("owner", self.client(), 240, 60)
             hub.check_owner(self.bearer())
-            body = self.read_body() if int(self.headers.get("Content-Length") or 0) else {}
+            body = self.read_body() if self.content_length() else {}
             if path == "/cloud/api/owner/check":
                 return self.send_json({"ok": True})
             if path == "/cloud/api/pair/new":

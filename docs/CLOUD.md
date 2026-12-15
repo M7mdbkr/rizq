@@ -41,14 +41,19 @@ low stock, and the latest orders as they happen.
 
 On the dashboard: **+ ربط جهاز جديد** → **مشاركة الرابط** (WhatsApp, SMS…).
 
-On the far device (tablet, phone, laptop), open the link → type a name (e.g. "فرع أبها") →
-**ربط** → **Add to Home Screen**. Done. No Python, no installer, no git.
+On the far device (tablet, phone, laptop), open the link → type a name (e.g. "فرع أبها") and
+the **owner PIN of that till** → **ربط** → **Add to Home Screen**. Done. No Python, no installer, no git.
+
+Why the PIN: pairing decides where the till's sales and customers go. Without it, anyone at the
+counter could point the till at a server of their own. A till installed from your hub can only
+ever pair with that same hub.
 
 - The till keeps its own database on the device and **sells with no internet**. Sales go up
   when the connection returns. The small ☁ chip in the corner says what is waiting.
 - The code works once and expires after 15 minutes.
 - **A device that already runs Rizq locally** (the Python agent, `--lan`, or the desktop app):
-  tap the ☁ chip → paste the same link. It syncs exactly the same way, and keeps its AI
+  tap the ☁ chip in the corner → paste the same link → enter the owner PIN. It shows the server's
+  address and asks you to confirm before sending anything. It syncs exactly the same way, and keeps its AI
   assistant.
 - To stop a device: **إلغاء الربط** on the dashboard. Its copy in the cloud is deleted, and the
   device's own data is untouched.

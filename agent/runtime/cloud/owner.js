@@ -77,6 +77,12 @@
     node.querySelector('.seen').textContent = (online(d) ? 'متصل · ' : 'غير متصل · ') + ago(d.last_seen);
     node.querySelector('.rename').onclick = () => rename(d);
     node.querySelector('.remove').onclick = () => remove(d);
+    if (d.error) {      // one till's data could not be read: say so on its card only
+      node.querySelector('.figures').replaceChildren(el('p', 'warn', d.error + '. باقي الأجهزة سليمة. افتح هذا الكاشير وتأكد من بياناته.'));
+      node.querySelector('.cols').remove(); node.querySelector('.orders').previousElementSibling.remove(); node.querySelector('.orders').remove();
+      node.querySelector('.badge').remove();
+      return node;
+    }
     if (!d.synced) {
       node.querySelector('.figures').replaceChildren(el('p', 'empty', 'مربوط، بانتظار أول مزامنة من الجهاز.'));
       node.querySelector('.cols').remove(); node.querySelector('.orders').previousElementSibling.remove(); node.querySelector('.orders').remove();
